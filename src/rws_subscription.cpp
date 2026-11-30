@@ -13,6 +13,22 @@ namespace abb :: rws
 {
   using namespace Poco::Net;
 
+  namespace
+  {
+    /**
+     * \brief Describes the status code and the reason of a WebSocket closing frame (RFC 6455, section 5.5.1).
+     */
+    std::string describeClosingFrame(std::string const& payload)
+    {
+      if (payload.size() < 2)
+        return "without a status code";
+
+      auto const status_code = static_cast<unsigned>(static_cast<unsigned char>(payload[0])) << 8
+                             | static_cast<unsigned char>(payload[1]);
+      return "with status code " + std::to_string(status_code) + " and reason \"" + payload.substr(2) + "\"";
+    }
+  }
+
   // 1 second should work for both for RWS1 and RWS2, but since on RWS2 TLS is used and due to a bug in POCO
   // (https://github.com/pocoproject/poco/issues/3848), the actual timeout will be 2 seconds.
   const std::chrono::microseconds SubscriptionReceiver::WEBSOCKET_UPDATE_INTERVAL = std::chrono::seconds {1};
@@ -106,21 +122,20 @@ namespace abb :: rws
       }
     } while (wait_for_data && !isShutdown_);
 
-    // Check for closing frame.
-    if ((flags & WebSocket::FRAME_OP_BITMASK) == WebSocket::FRAME_OP_CLOSE)
-    {
-      // Do not pass content of a closing frame to end user,
-      // according to "The WebSocket Protocol" RFC6455.
-      frame.frame_content.clear();
-      frame.flags = flags;
-
+    if (isShutdown_)
       return false;
-    }
+
+    if ((flags & WebSocket::FRAME_OP_BITMASK) == WebSocket::FRAME_OP_CLOSE)
+      BOOST_THROW_EXCEPTION(ConnectionClosedError {"The RWS server sent a closing frame on the subscription WebSocket "
+                                                 + describeClosingFrame(content)});
+
+    if (number_of_bytes_received == 0)
+      BOOST_THROW_EXCEPTION(ConnectionClosedError {"The RWS server closed the subscription WebSocket connection"});
 
     frame.flags = flags;
     frame.frame_content = content;
 
-    return number_of_bytes_received != 0;
+    return true;
   }
 
 

@@ -253,9 +253,10 @@ namespace abb :: rws
      * \param callback callback to be called when an event arrives
      * \param timeout wait timeout
      *
-     * \return true if the connection is still alive, false if the connection has been closed.
+     * \return true after an event has been processed, false after shutdown().
      *
      * \throw \a TimeoutError if waiting time exceeds \a timeout.
+     * \throw \a ConnectionClosedError if the server closes the connection before shutdown().
      */
     bool waitForEvent(std::chrono::microseconds ping_pong_timeout = DEFAULT_SUBSCRIPTION_PING_PONG_TIMEOUT);
 
