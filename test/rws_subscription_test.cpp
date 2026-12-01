@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace abb :: rws
 {
@@ -36,6 +37,7 @@ namespace abb :: rws
         enum class ServerEnding
         {
             SEND_CLOSING_FRAME,
+            SEND_CLOSING_FRAME_AND_RECORD_REPLIES,
             CLOSE_CONNECTION,
             WAIT_UNTIL_CLIENT_CLOSES,
         };
@@ -49,7 +51,7 @@ namespace abb :: rws
         public:
             explicit FakeRwsSubscriptionServer(ServerEnding ending)
             : socket_ {Poco::Net::SocketAddress {"127.0.0.1", 0}}
-            , server_ {new HandlerFactory {ending}, socket_, new Poco::Net::HTTPServerParams}
+            , server_ {new HandlerFactory {ending, closing_frames_from_client_}, socket_, new Poco::Net::HTTPServerParams}
             {
                 server_.start();
             }
@@ -64,12 +66,22 @@ namespace abb :: rws
                 return socket_.address().port();
             }
 
+            /**
+             * \brief Payloads of the closing frames the client sent after the server's closing frame, collected until
+             * the client closes the connection or stays silent for 2 seconds (SEND_CLOSING_FRAME_AND_RECORD_REPLIES).
+             */
+            std::vector<std::string> closingFramesFromClient()
+            {
+                return closing_frames_from_client_.get_future().get();
+            }
+
         private:
             class Handler : public Poco::Net::HTTPRequestHandler
             {
             public:
-                explicit Handler(ServerEnding ending)
+                Handler(ServerEnding ending, std::promise<std::vector<std::string>>& closing_frames_from_client)
                 : ending_ {ending}
+                , closing_frames_from_client_ {closing_frames_from_client}
                 {
                 }
 
@@ -82,6 +94,10 @@ namespace abb :: rws
                     {
                         case ServerEnding::SEND_CLOSING_FRAME:
                             web_socket.shutdown(WebSocket::WS_ENDPOINT_GOING_AWAY, CLOSING_REASON);
+                            break;
+                        case ServerEnding::SEND_CLOSING_FRAME_AND_RECORD_REPLIES:
+                            web_socket.shutdown(WebSocket::WS_ENDPOINT_GOING_AWAY, CLOSING_REASON);
+                            closing_frames_from_client_.set_value(receiveClosingFrames(web_socket));
                             break;
                         case ServerEnding::CLOSE_CONNECTION:
                             web_socket.close();
@@ -104,26 +120,52 @@ namespace abb :: rws
                     }
                 }
 
+                static std::vector<std::string> receiveClosingFrames(WebSocket& web_socket)
+                {
+                    std::vector<std::string> closing_frames;
+                    char buffer[1024];
+                    int flags = 0;
+                    web_socket.setReceiveTimeout(Poco::Timespan {2, 0});
+                    try
+                    {
+                        int number_of_bytes_received = 0;
+                        while ((number_of_bytes_received = web_socket.receiveFrame(buffer, sizeof(buffer), flags)) > 0
+                            || flags != 0)
+                        {
+                            if ((flags & WebSocket::FRAME_OP_BITMASK) == WebSocket::FRAME_OP_CLOSE)
+                                closing_frames.emplace_back(buffer, number_of_bytes_received);
+                        }
+                    }
+                    catch (Poco::TimeoutException const&)
+                    {
+                    }
+                    return closing_frames;
+                }
+
                 ServerEnding ending_;
+                std::promise<std::vector<std::string>>& closing_frames_from_client_;
             };
 
             class HandlerFactory : public Poco::Net::HTTPRequestHandlerFactory
             {
             public:
-                explicit HandlerFactory(ServerEnding ending)
+                HandlerFactory(ServerEnding ending, std::promise<std::vector<std::string>>& closing_frames_from_client)
                 : ending_ {ending}
+                , closing_frames_from_client_ {closing_frames_from_client}
                 {
                 }
 
                 Poco::Net::HTTPRequestHandler* createRequestHandler(Poco::Net::HTTPServerRequest const&) override
                 {
-                    return new Handler {ending_};
+                    return new Handler {ending_, closing_frames_from_client_};
                 }
 
             private:
                 ServerEnding ending_;
+                std::promise<std::vector<std::string>>& closing_frames_from_client_;
             };
 
+            std::promise<std::vector<std::string>> closing_frames_from_client_;
             Poco::Net::ServerSocket socket_;
             Poco::Net::HTTPServer server_;
         };
@@ -219,6 +261,26 @@ namespace abb :: rws
             EXPECT_NE(std::string {error.what()}.find("status code 1001 and reason \"" + CLOSING_REASON + "\""),
                       std::string::npos) << error.what();
         }
+    }
+
+
+    TEST(SubscriptionReceiverTest, repliesWithAClosingFrameWhenTheServerSendsAClosingFrame)
+    {
+        SubscriptionConnection connection {ServerEnding::SEND_CLOSING_FRAME_AND_RECORD_REPLIES};
+        EXPECT_THROW(connection.receiver.waitForEvent(), ConnectionClosedError);
+
+        EXPECT_EQ(connection.server.closingFramesFromClient().size(), 1u);
+    }
+
+
+    TEST(SubscriptionReceiverTest, sendsNoSecondClosingFrameWhenShutDownAfterReplyingToTheServer)
+    {
+        SubscriptionConnection connection {ServerEnding::SEND_CLOSING_FRAME_AND_RECORD_REPLIES};
+        EXPECT_THROW(connection.receiver.waitForEvent(), ConnectionClosedError);
+
+        connection.receiver.shutdown();
+
+        EXPECT_EQ(connection.server.closingFramesFromClient().size(), 1u);
     }
 
 

@@ -316,6 +316,12 @@ namespace abb :: rws
     bool webSocketReceiveFrame(WebSocketFrame& frame, std::chrono::microseconds ping_pong_timeout);
 
     /**
+     * \brief Sends a closing frame unless one has already been sent or the server has closed the connection,
+     * so that a closing frame of the server gets exactly one reply (RFC 6455, section 5.5.1).
+     */
+    void closeWebSocket();
+
+    /**
      * \brief Last time a ping-pong message was received.
      */
     std::chrono::time_point<std::chrono::steady_clock> last_ping_time_;
@@ -329,6 +335,11 @@ namespace abb :: rws
      * \brief Mutex to guard webSocket_ in between threads.
      */
     std::mutex socketMutex_;
+
+    /**
+     * \brief False after a closing frame has been sent or the server has closed the connection.
+     */
+    std::atomic<bool> isCloseFrameNeeded_ = true;
   };
 
 

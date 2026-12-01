@@ -126,11 +126,17 @@ namespace abb :: rws
       return false;
 
     if ((flags & WebSocket::FRAME_OP_BITMASK) == WebSocket::FRAME_OP_CLOSE)
+    {
+      closeWebSocket();
       BOOST_THROW_EXCEPTION(ConnectionClosedError {"The RWS server sent a closing frame on the subscription WebSocket "
                                                  + describeClosingFrame(content)});
+    }
 
-    if (number_of_bytes_received == 0)
+    if (number_of_bytes_received == 0 && flags == 0)
+    {
+      isCloseFrameNeeded_ = false;
       BOOST_THROW_EXCEPTION(ConnectionClosedError {"The RWS server closed the subscription WebSocket connection"});
+    }
 
     frame.flags = flags;
     frame.frame_content = content;
@@ -141,16 +147,23 @@ namespace abb :: rws
 
   void SubscriptionReceiver::shutdown()
   {
-    // Shut down the socket. This should make webSocketReceiveFrame() return as soon as possible.
+    isShutdown_ = true;
+    closeWebSocket();
+  }
+
+
+  void SubscriptionReceiver::closeWebSocket()
+  {
+    if (!isCloseFrameNeeded_.exchange(false))
+      return;
+
     try{
-        isShutdown_ = true;
         std::lock_guard lock{socketMutex_};
         webSocket_.shutdown();
     }catch(const Poco::IOException& ex){
         std::string info = ex.displayText();
         BOOST_LOG_TRIVIAL(error) << "Shutting down websocket failed: " << info;
     }
-
   }
 
   void processAllEvents(Poco::AutoPtr<Poco::XML::Document> doc, SubscriptionResources const& resources)
