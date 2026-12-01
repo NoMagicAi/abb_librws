@@ -253,9 +253,10 @@ namespace abb :: rws
      * \param callback callback to be called when an event arrives
      * \param timeout wait timeout
      *
-     * \return true if the connection is still alive, false if the connection has been closed.
+     * \return true after an event has been processed, false after shutdown().
      *
      * \throw \a TimeoutError if waiting time exceeds \a timeout.
+     * \throw \a ConnectionClosedError if the server closes the connection before shutdown().
      */
     bool waitForEvent(std::chrono::microseconds ping_pong_timeout = DEFAULT_SUBSCRIPTION_PING_PONG_TIMEOUT);
 
@@ -315,6 +316,12 @@ namespace abb :: rws
     bool webSocketReceiveFrame(WebSocketFrame& frame, std::chrono::microseconds ping_pong_timeout);
 
     /**
+     * \brief Sends a closing frame unless one has already been sent or the server has closed the connection,
+     * so that a closing frame of the server gets exactly one reply (RFC 6455, section 5.5.1).
+     */
+    void closeWebSocket();
+
+    /**
      * \brief Last time a ping-pong message was received.
      */
     std::chrono::time_point<std::chrono::steady_clock> last_ping_time_;
@@ -328,6 +335,11 @@ namespace abb :: rws
      * \brief Mutex to guard webSocket_ in between threads.
      */
     std::mutex socketMutex_;
+
+    /**
+     * \brief False after a closing frame has been sent or the server has closed the connection.
+     */
+    std::atomic<bool> isCloseFrameNeeded_ = true;
   };
 
 

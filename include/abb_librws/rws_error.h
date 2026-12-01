@@ -69,6 +69,20 @@ namespace abb :: rws
 
 
   /**
+   * \brief The RWS server closed a WebSocket connection that the client has not shut down.
+   */
+  class ConnectionClosedError
+  : public RWSError
+  {
+  public:
+    explicit ConnectionClosedError(std::string const& message)
+    : RWSError {message}
+    {
+    }
+  };
+
+
+  /**
    * \brief Error info containing IO signal name.
    */
   using IoSignalErrorInfo = boost::error_info<struct IoSignalErrorInfoTag, std::string>;
